@@ -11,3 +11,74 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum AnswerStatus {
+  ANSWERED
+  INSUFFICIENT_DATA
+  INCORRECT_PREMISE
+  CLARIFICATION_NEEDED
+  OUT_OF_SCOPE
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  chats Chat[]
+}
+
+model Chat {
+  id        String   @id @default(uuid())
+  sessionId String
+  title     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  session  Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@index([sessionId])
+}
+
+model Message {
+  id           String        @id @default(uuid())
+  chatId       String
+  role         MessageRole
+  content      String
+  answerStatus AnswerStatus?
+  createdAt    DateTime      @default(now())
+
+  chat    Chat            @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sources MessageSource[]
+
+  @@index([chatId, createdAt])
+}
+
+model Document {
+  id           String   @id
+  name         String
+  relativePath String   @unique
+  createdAt    DateTime @default(now())
+
+  sources MessageSource[]
+}
+
+model MessageSource {
+  id         String  @id @default(uuid())
+  messageId  String
+  documentId String
+  section    String?
+  quote      String
+
+  message  Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@index([messageId])
+  @@index([documentId])
+}
