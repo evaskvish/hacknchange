@@ -1,0 +1,14 @@
+# Test only. ML stub deliberately DOES NOT generate legal answers.
+services:
+  backend:
+    environment:
+      ML_BASE_URL: http://ai:8001
+  ai:
+    build: .
+    command: ["uvicorn", "tests.mock_ml:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-server-header"]
+    volumes:
+      - ./tests:/app/tests:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m

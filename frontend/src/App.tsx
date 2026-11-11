@@ -1,122 +1,42 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useRef, useState } from 'react'
+import { AppLayout, Header } from './components/AppLayout'
+import { ChatSidebar } from './components/ChatSidebar'
+import { ChatWindow } from './components/ChatWindow'
+import { DocumentViewer } from './components/DocumentViewer'
+import { useChats } from './useChats'
+import type { Source } from './types'
 import './App.css'
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+export default function App() {
+  const state = useChats()
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [source, setSource] = useState<Source>()
+  const previousFocus = useRef<HTMLElement>(null)
+  function select(id?: string) {
+    state.select(id)
+    setHistoryOpen(false)
+    setSource(undefined)
+  }
+  return <AppLayout
+    header={<Header toggleChats={() => setHistoryOpen(open => !open)} />}
+    sidebar={<ChatSidebar chats={state.chats} active={state.chat?.id} open={historyOpen}
+      loading={state.loading} onSelect={select} onClose={() => setHistoryOpen(false)}
+      onRename={state.rename} onDelete={id => {
+        state.remove(id)
+        if (state.chat?.id === id) setSource(undefined)
+      }} />}
+    chat={<div className="chat-pane">
+      {state.storageError && <div className="alert storage-error" role="alert">{state.storageError}</div>}
+      <ChatWindow key={state.chat?.id ?? 'new'} messages={state.chat?.messages ?? []}
+        error={state.error} pending={state.pending} loading={state.loading} onSend={state.send}
+        onRetry={state.retry} onOpen={item => {
+          previousFocus.current = window.document.activeElement as HTMLElement
+          setSource(item)
+        }} />
+    </div>}
+    document={source && <DocumentViewer key={JSON.stringify(source)} source={source} close={() => {
+      setSource(undefined)
+      previousFocus.current?.focus()
+    }} />}
+  />
 }
-
-export default App

@@ -1,0 +1,57 @@
+services:
+  backend:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      ML_BASE_URL: ${ML_BASE_URL:-http://ai:8001}
+      ML_API_KEY: ${ML_API_KEY:-}
+      READINESS_NEEDS_ML: ${READINESS_NEEDS_ML:-true}
+      ENABLE_DOCS: ${ENABLE_DOCS:-true}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,backend,api}
+      MAX_CONCURRENT_AI: ${MAX_CONCURRENT_AI:-5}
+      RATE_PER_MINUTE: ${RATE_PER_MINUTE:-20}
+      CATALOG_DB: /app/data/catalog.sqlite3
+      KB_DIR: /app/knowledge-base
+    volumes:
+      - catalog_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+  ai:
+    build: .
+    command: ["uvicorn", "app.ml_service:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log", "--no-server-header"]
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      ML_API_KEY: ${ML_API_KEY:-}
+      CATALOG_DB: /tmp/ml-catalog.sqlite3
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+
+volumes:
+  catalog_data:
