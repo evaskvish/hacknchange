@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
 """
-solution.py v3_1_1: v3_1 с консервативным опциональным реранкером.
+solution.py v6_hybrid: v3_1_1 + dense/BM25 hybrid + защита от смешения.
 
-Главные отличия от предыдущих версий:
-  * v3 (база): parsing.py -> BM25 -> top-N чанков -> один вызов LLM.
-  * v3_1: изменён ТОЛЬКО SYSTEM_PROMPT. Парсер, BM25, N_CONTEXT=12,
-    генерация, дедлайн и формат submission.csv не менялись.
-  * v3_1_1: добавлен опциональный реранкер через RERANKER_MODEL.
-    - BM25 по-прежнему достаёт ровно N_CONTEXT=12 чанков;
-    - реранкер только переупорядочивает эти 12, без top-30;
-    - порядок ответа API используется как есть, без сортировки по score;
-    - BM25-top1 закрепляется первым, реранкер переставляет остальные;
-    - при любой ошибке реранкера остаётся точное поведение v3_1;
-    - имя модели не хардкодится, только из окружения.
-  * Новый промпт требует:
+Главные отличия от v3_1_1:
+  * dense (bge-m3) + BM25 сливаются линейно 0.2/0.8 по рангам;
+  * берётся объединение top-40, затем фильтры и top-12;
+  * нет равного RRF и нет принудительного pin BM25-top1;
+  * перед контекстом отбрасываются чужие контрагенты, если в репликах
+    пользователя явно назван один контрагент;
+  * при явной дате события отбрасываются редакции, ещё не вступившие
+    в силу, чтобы модель не выбирала более новую редакцию;
+  * реранкер только переупорядочивает уже отфильтрованный top-12;
+  * при сбое dense/реранкера — безопасный откат на BM25.
+  * Промпт, парсер, формат и дедлайн — как в v3_1_1.
+
+Новый промпт требует:
     - inline-ссылку на документ и пункт в каждом юридически значимом
       утверждении (без отдельного раздела «Источники»);
     - дословную цитату там, где вывод зависит от формулировки;
@@ -41,6 +42,7 @@ import threading
 import time
 import zipfile
 from collections import Counter, defaultdict
+from datetime import date
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from pathlib import Path
@@ -83,6 +85,13 @@ MAX_WORKERS = env_int("MAX_WORKERS", 4, 1, 8)
 TEMPERATURE = env_float("TEMPERATURE", 0.0)
 
 N_CONTEXT = 12          # сколько чанков отдаём в промпт
+CAND = 40               # объединение кандидатов BM25 + dense
+EMB_MODEL = env("EMB_MODEL", "baai/bge-m3")
+EMBED_KEY = env("EMBEDDER_API_KEY") or LLM_KEY
+EMB_BUDGET_SEC = 240    # максимум времени на индекс; потом безопасный откат на BM25
+USE_DENSE = env("USE_DENSE", "1").lower() not in {"0", "false", "no", "off"}
+QUERY_CHARS = 1500      # для эмбеддинга берём хвост диалога
+HYBRID_BM25_W = env_float("HYBRID_BM25_W", 0.2)
 MAX_ANSWER_CHARS = 9500
 GENERIC_FALLBACK = ("Не удалось автоматически сформировать ответ по базе знаний. "
                     "Рекомендуется проверить применимые положения нормативных документов вручную.")
@@ -472,7 +481,7 @@ SYSTEM_PROMPT = """Ты — юридический ассистент для ю�
 
 8. Стиль и длина
 - Отвечай по-русски, по делу, без вступлений и без напоминаний о том, что ты ИИ.
-- Ориентир длины — до 150 слов. Жёсткий предел платформы — 10 000 слов; не приближайся к нему без необходимости.
+- Ориентир длины — до 150 слов. Жёсткий предел платформы — 10 000 символов; не приближайся к нему без необходимости.
 - Если ответ неизбежно длиннее 150 слов, сокращай общие рассуждения, но не ссылки и не существенные цитаты.
 - Не выводи chain-of-thought, не используй <think>...</think> и не объясняй, как ты рассуждал. Выдавай только финальный ответ.
 
@@ -483,12 +492,13 @@ SYSTEM_PROMPT = """Ты — юридический ассистент для ю�
 - номер договора и пункт не перепутаны между документами;
 - редакция указана только там, где влияет на вывод;
 - нет выдуманных пунктов, сумм и сроков;
-- ответ не длиннее 150 слов без необходимости и не превышает 10 000 слов."""
+- ответ не длиннее 150 слов без необходимости и не превышает 10 000 символов."""
 
 
-def build_messages(question: str, chunks: list[dict]) -> list[dict]:
+def build_messages(question: str, chunks: list[dict], date_hint: str = "") -> list[dict]:
     ctx = "\n\n".join(f"Фрагмент {i}:\n{c['_ctx']}" for i, c in enumerate(chunks, 1))
-    user = (f"Фрагменты базы знаний:\n\n{ctx}\n\n"
+    prefix = f"{date_hint}\n\n" if date_hint else ""
+    user = (f"{prefix}Фрагменты базы знаний:\n\n{ctx}\n\n"
             "Вопрос пользователя (может включать историю диалога; отвечай на последнюю реплику с учётом истории):\n"
             f"{question}")
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
@@ -538,6 +548,199 @@ def retrieval_fallback(chunks: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Плотный поиск и гибридное слияние
+# --------------------------------------------------------------------------- #
+def setup_dense(chunks: list[dict], questions: list[tuple[str, str]]):
+    """Возвращает (VectorIndex | None, векторы вопросов | None); любой сбой -> BM25."""
+    if not (USE_DENSE and API_BASE and EMBED_KEY):
+        log("dense: отключён (нет адреса/ключа или USE_DENSE=0), только BM25")
+        return None, None
+    try:
+        import embeddings as emb
+        t = time.time()
+        client = emb.EmbeddingClient(
+            API_BASE, EMBED_KEY, EMB_MODEL,
+            workers=min(MAX_WORKERS, 4), batch=16,
+            deadline=min(T0 + DEADLINE_SEC - 120, t + EMB_BUDGET_SEC),
+        )
+        cache = str(Path(tempfile.gettempdir()) / "emb_cache_v6.gz")
+        vecs, st = emb.build_vectors([c["text_for_index"] for c in chunks], client, cache_path=cache)
+        log(f"dense: чанков {st['total']}, из кэша {st['reused']}, посчитано {st['embedded']}, "
+            f"не получено {st['failed']}, запросов {st['calls']}, {time.time() - t:.1f} с, остановка: {st['abort']}")
+        if st["failed"] > 0.1 * st["total"]:
+            log("dense: покрытие меньше 90%, отключаю (только BM25)")
+            return None, None
+        vindex = emb.VectorIndex(vecs)
+        qclient = emb.EmbeddingClient(
+            API_BASE, EMBED_KEY, EMB_MODEL,
+            workers=min(MAX_WORKERS, 4), batch=32,
+            deadline=T0 + DEADLINE_SEC - 120,
+        )
+        qv = qclient.embed([q[-QUERY_CHARS:] for _, q in questions])
+        if sum(v is not None for v in qv) < 0.5 * len(qv):
+            log("dense: векторы вопросов не получены, только BM25")
+            return None, None
+        log(f"dense: готов, размерность {vindex.dim}, векторов вопросов {sum(v is not None for v in qv)}/{len(qv)}, "
+            f"всего {time.time() - t:.1f} с")
+        return vindex, qv
+    except Exception as e:
+        log("dense: ошибка, только BM25:", type(e).__name__, str(e)[:120])
+        return None, None
+
+
+def linear_fuse(bm: list[int], dn: list[int], w_bm: float, k: int) -> list[int]:
+    """Нормализованная линейная смесь рангов; без равного RRF."""
+    score: dict[int, float] = {}
+    for pos, idx in enumerate(bm):
+        score[idx] = score.get(idx, 0.0) + w_bm / (pos + 1)
+    for pos, idx in enumerate(dn):
+        score[idx] = score.get(idx, 0.0) + (1 - w_bm) / (pos + 1)
+    return [i for i, _ in sorted(score.items(), key=lambda x: -x[1])[:k]]
+
+
+# --------------------------------------------------------------------------- #
+# Фильтры контекста: чужие контрагенты и ещё не вступившие редакции
+# --------------------------------------------------------------------------- #
+COUNTERPARTY_RE = (
+    ("Альфа-Трейдинг", re.compile(r"альфа[\s-]*трейдинг", re.I)),
+    ("Альфа-Трейд", re.compile(r"альфа[\s-]*трейд(?!инг)", re.I)),
+    ("Северный Склад", re.compile(r"северн\w*\s+склад\w*", re.I)),
+    ("Меридиан", re.compile(r"меридиан\w*", re.I)),
+)
+MONTHS = {
+    "январ": 1, "феврал": 2, "март": 3, "апрел": 4, "ма": 5, "июн": 6,
+    "июл": 7, "август": 8, "сентябр": 9, "октябр": 10, "ноябр": 11, "декабр": 12,
+}
+
+
+def _user_text(question: str) -> str:
+    """Только реплики пользователя: ассистент в истории не должен влиять на фильтры."""
+    if "Пользователь:" not in question and "User:" not in question:
+        return question
+    out: list[str] = []
+    active = False
+    for line in question.splitlines():
+        s = line.strip()
+        low = s.lower()
+        if low.startswith("пользователь:") or low.startswith("user:"):
+            active = True
+            out.append(s.split(":", 1)[1])
+        elif low.startswith("ассистент:") or low.startswith("assistant:"):
+            active = False
+        elif active:
+            out.append(s)
+    return " ".join(out)
+
+
+def _doc_counterparty(title: str) -> str | None:
+    for label, rx in COUNTERPARTY_RE:
+        if rx.search(title):
+            return label
+    return None
+
+
+def _mentioned_counterparties(question: str) -> set[str]:
+    text = _user_text(question)
+    return {label for label, rx in COUNTERPARTY_RE if rx.search(text)}
+
+
+def _doc_family(title: str) -> str:
+    return re.sub(r"\s*\(ред\.?\s*от\s*[^)]+\)\s*$", "", title, flags=re.I).strip()
+
+
+def _edition_date(title: str) -> date | None:
+    m = re.search(r"ред\.?\s*от\s*(\d{1,2})[.](\d{1,2})[.](\d{4})", title, re.I)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return None
+
+
+def _question_date(question: str) -> date | None:
+    text = _user_text(question).lower().replace("ё", "е")
+    m = re.search(r"\b(\d{1,2})[.](\d{1,2})[.](\d{2,4})\b", text)
+    if m:
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        y += 2000 if y < 100 else 0
+        try:
+            return date(y, mo, d)
+        except ValueError:
+            pass
+    m = re.search(r"\b(" + "|".join(MONTHS) + r")\w*\s+(\d{4})\b", text)
+    if m:
+        return date(int(m.group(2)), MONTHS[m.group(1)], 1)
+    return None
+
+
+def filter_counterparties(ids: list[int], chunks: list[dict], question: str) -> list[int]:
+    """Если пользователь явно назвал одного контрагента, убирает чужие документы."""
+    mentioned = _mentioned_counterparties(question)
+    if len(mentioned) != 1:
+        return ids
+    only = next(iter(mentioned))
+    kept = []
+    for i in ids:
+        cp = _doc_counterparty(chunks[i]["doc_title"])
+        if cp is None or cp == only:
+            kept.append(i)
+    return kept or ids
+
+
+def has_edition_conflict(ids: list[int], chunks: list[dict]) -> bool:
+    """Есть ли в кандидатах две разные редакции одного документа."""
+    groups: dict[str, set[date]] = defaultdict(set)
+    for i in ids:
+        d = _edition_date(chunks[i]["doc_title"])
+        if d is not None:
+            groups[_doc_family(chunks[i]["doc_title"])].add(d)
+    return any(len(dates) >= 2 for dates in groups.values())
+
+
+def filter_editions(ids: list[int], chunks: list[dict], event_date: date) -> list[int]:
+    """Оставляет только редакцию, действовавшую на дату события, если она известна."""
+    groups: dict[str, list[int]] = defaultdict(list)
+    for i in ids:
+        groups[_doc_family(chunks[i]["doc_title"])].append(i)
+    kept = []
+    for members in groups.values():
+        editions = [(i, _edition_date(chunks[i]["doc_title"])) for i in members]
+        dated = [(i, d) for i, d in editions if d is not None]
+        if len(dated) >= 2:
+            effective = [(i, d) for i, d in dated if d <= event_date]
+            if effective:
+                latest = max(d for _, d in effective)
+                kept.extend(i for i, d in effective if d == latest)
+                continue
+        kept.extend(members)
+    return kept
+
+
+def filter_candidates(ids: list[int], chunks: list[dict], question: str) -> list[int]:
+    ids = filter_counterparties(ids, chunks, question)
+    event_date = _question_date(question)
+    return filter_editions(ids, chunks, event_date) if event_date else ids
+
+
+def hybrid_ids(index, vindex, qvec, question: str) -> list[int]:
+    """BM25 + dense, линейно 0.2/0.8; на датах с конфликтом редакций — BM25."""
+    bm = index.top(question, CAND)
+    if vindex is not None and qvec is not None:
+        try:
+            dn = vindex.top(qvec, CAND)
+            fused = linear_fuse(bm, dn, HYBRID_BM25_W, CAND)
+            event_date = _question_date(question)
+            if event_date and has_edition_conflict(fused, index.chunks):
+                log("редакционный конфликт: для даты используем BM25-контекст")
+                return filter_counterparties(bm, index.chunks, question)[:N_CONTEXT]
+            return filter_candidates(fused, index.chunks, question)[:N_CONTEXT]
+        except Exception as e:
+            log("dense поиск не удался:", type(e).__name__)
+    return filter_candidates(bm, index.chunks, question)[:N_CONTEXT]
+
+
+# --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
 def main() -> None:
@@ -554,25 +757,32 @@ def main() -> None:
     log(f"Вопросов: {len(questions)}; workers={MAX_WORKERS}; модель задана: {bool(LLM_MODEL)}")
     log(f"Реранкер: {'вкл' if USE_RERANK else 'выкл'}; model={RERANKER_MODEL or 'не задан'}; "
         f"context={N_CONTEXT}; doc_chars={RERANK_DOC_CHARS}; workers={RERANK_WORKERS}")
+    log(f"Гибрид: dense={'вкл' if USE_DENSE else 'выкл'}; bm25_w={HYBRID_BM25_W}; cand={CAND}")
 
     chunks = load_chunks()
     if not chunks:
         log("База знаний пуста, остаются заглушки")
         return
     index = Retriever(chunks)
+    vindex, qvecs = setup_dense(chunks, questions)
 
     def work(i: int, question: str) -> tuple[int, str]:
         picked: list[dict] = []
         try:
-            picked = [chunks[j] for j in index.top(question, N_CONTEXT)]
+            picked = [chunks[j] for j in hybrid_ids(index, vindex, qvecs[i] if qvecs else None, question)]
             if USE_RERANK and len(picked) > 1:
                 reranked = rerank_chunks(question, picked, N_CONTEXT)
                 if reranked:
-                    top1 = picked[0]
-                    picked = ([top1] + [c for c in reranked if c is not top1])[:N_CONTEXT]
+                    picked = reranked[:N_CONTEXT]
             if API_BASE and LLM_KEY and picked:
+                event_date = _question_date(question)
+                hint = ""
+                if event_date:
+                    hint = (f"Дата события в вопросе: {event_date:%d.%m.%Y}. "
+                            "Для документов компании применяй редакцию, действовавшую на эту дату, "
+                            "даже если сейчас она утратила силу; более позднюю редакцию не применяй.")
                 with httpx.Client(timeout=60.0) as client:
-                    ans = chat(client, build_messages(question, picked))
+                    ans = chat(client, build_messages(question, picked, hint))
                 if ans:
                     return i, ans
         except Exception as e:
