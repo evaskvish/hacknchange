@@ -33,8 +33,8 @@ import tempfile
 import zipfile
 from collections import Counter
 
-PARSER_VERSION = "1.1"
-MAX_CHARS = 3000  # сохраняем смысловую целостность статей и пунктов, длиннее режем по предложениям
+PARSER_VERSION = "1.0"
+MAX_CHARS = 1800  # длиннее режем по предложениям
 
 # --------------------------------------------------------------------------- #
 # Даты
@@ -449,10 +449,11 @@ def _unit_specs(u: dict, label: str, sub: str, art_notes: list) -> list[dict]:
         nos = [n["no"] for n in f["nodes"] if n["no"]]
         if f["sub"]:
             path = f"{label} > {sub} {nos[0]}" if nos else label
+            path += f" (фрагмент {f['sub'][0]}/{f['sub'][1]})"
         elif nos and len(nos) == len(f["nodes"]):
             path = f"{label} > {sub} {nos[0]}" + (f"–{nos[-1]}" if len(nos) > 1 else "")
         else:
-            path = label
+            path = f"{label} (фрагмент {i}/{len(frags)})"
         out.append(mk(path, f["text"], f["notes"]))
     return out
 
@@ -784,7 +785,7 @@ def _build_chunks(doc: dict, specs: list[dict]) -> list[dict]:
     for sp in specs:
         pieces = split_long(sp["text"])
         for i, p in enumerate(pieces):
-            path = sp["path"]
+            path = sp["path"] + (f" (фрагмент {i + 1}/{len(pieces)})" if len(pieces) > 1 else "")
             notes = sp.get("notes", [])
             ctx = (sp.get("context", "") + "\n") if sp.get("context") else ""
             note_txt = "".join(f"\n[Примечание] {n['text']}" for n in notes)
