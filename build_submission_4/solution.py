@@ -524,7 +524,16 @@ SYSTEM_PROMPT = """Ты — юридический ассистент для ю�
 
 
 def build_messages(question: str, chunks: list[dict], date_hint: str = "") -> list[dict]:
-    ctx = "\n\n".join(f"Фрагмент {i}:\n{c['_ctx']}" for i, c in enumerate(chunks, 1))
+    formatted_chunks = []
+    for i, c in enumerate(chunks, 1):
+        c_text = c.get("_ctx")
+        if not c_text:
+            dt = c.get("doc_title", "")
+            cp = c.get("path", "")
+            tx = c.get("text", "")
+            c_text = f"[{dt} | {cp}]\n{tx}"
+        formatted_chunks.append(f"Фрагмент {i}:\n{c_text}")
+    ctx = "\n\n".join(formatted_chunks)
     prefix = f"{date_hint}\n\n" if date_hint else ""
     user = (f"{prefix}Фрагменты базы знаний:\n\n{ctx}\n\n"
             "Вопрос пользователя (может включать историю диалога; отвечай на последнюю реплику с учётом истории):\n"
