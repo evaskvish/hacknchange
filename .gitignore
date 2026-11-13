@@ -8,6 +8,7 @@ env/
 venv/
 .env
 **/.env
+local/
 тренинг/
 GEMINI.md
 gemini.md
