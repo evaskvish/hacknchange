@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import psbLogo from '../assets/psb-logo.svg'
 
 export function AppLayout({ header, sidebar, chat, document }: {
   header: ReactNode; sidebar: ReactNode; chat: ReactNode; document: ReactNode
@@ -9,7 +10,7 @@ export function AppLayout({ header, sidebar, chat, document }: {
 export function Header({ toggleChats }: { toggleChats: () => void }) {
   return <header className="topbar">
     <button className="mobile-menu" onClick={toggleChats} aria-label="История чатов">☰</button>
-    <span className="brand">ПСБ</span><span className="brand-divider" />
+    <img className="brand" src={psbLogo} alt="ПСБ" /><span className="brand-divider" />
     <span className="product">Юридический AI-ассистент</span>
   </header>
 }

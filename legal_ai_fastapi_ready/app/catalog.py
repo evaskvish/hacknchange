@@ -29,7 +29,7 @@ class DocumentCatalog:
             if path.is_symlink() or not path.is_file() or path.resolve(strict=True).parent != base:
                 raise ValueError('unsafe document location')
             content = path.read_bytes()
-            if len(content) > 2_000_000 or hashlib.sha256(content).hexdigest() != digest:
+            if len(content) > 2_000_000 or hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest() != digest:
                 raise ValueError('document checksum mismatch')
             content.decode('utf-8')
             if docid in seen_ids or filename in seen_files:
@@ -63,7 +63,7 @@ class DocumentCatalog:
         if path.is_symlink() or path.resolve(strict=True).parent != self.kb_dir.resolve():
             raise ValueError('unsafe document file')
         content = path.read_bytes()
-        if hashlib.sha256(content).hexdigest() != row[3]:
+        if hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest() != row[3]:
             raise ValueError('knowledge base document changed')
         return {'id': row[0], 'name':row[1], 'content':content.decode('utf-8')}
 

@@ -35,13 +35,20 @@ services:
       start_period: 20s
   ai:
     build: .
-    command: ["uvicorn", "app.ml_service:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log", "--no-server-header"]
+    command: ["uvicorn", "app.team_ml:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log", "--no-server-header"]
     environment:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
       ML_API_KEY: ${ML_API_KEY:-}
       CATALOG_DB: /tmp/ml-catalog.sqlite3
+      DATA_DIR: /app/knowledge-base
+      PYTHONPATH: /app/ml-core
+    volumes:
+      - ../api_layer.py:/app/ml-core/api_layer.py:ro
+      - ../solution.py:/app/ml-core/solution.py:ro
+      - ../parsing.py:/app/ml-core/parsing.py:ro
+      - ../embeddings.py:/app/ml-core/embeddings.py:ro
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777
