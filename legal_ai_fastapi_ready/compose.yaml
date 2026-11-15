@@ -7,6 +7,7 @@ services:
       ML_BASE_URL: ${ML_BASE_URL:-http://ai:8001}
       ML_API_KEY: ${ML_API_KEY:-}
       READINESS_NEEDS_ML: ${READINESS_NEEDS_ML:-true}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-240}
       ENABLE_DOCS: ${ENABLE_DOCS:-true}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,backend,api}
@@ -42,6 +43,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       ML_API_KEY: ${ML_API_KEY:-}
       CATALOG_DB: /tmp/ml-catalog.sqlite3
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-110}
       DATA_DIR: /app/knowledge-base
       PYTHONPATH: /app/ml-core
     volumes:

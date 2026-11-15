@@ -12,7 +12,7 @@ function locate(content: string, quote: string): [number, number] | undefined {
   if (match) return [match.index, match.index + match[0].length]
 }
 
-export function DocumentViewer({ source, close }: { source: Source; close: () => void }) {
+export function DocumentViewer({ source, close, focused, toggleFocus }: { source: Source; close: () => void; focused: boolean; toggleFocus: () => void }) {
   const [document, setDocument] = useState<Document>()
   const [error, setError] = useState('')
   const mark = useRef<HTMLElement>(null)
@@ -30,12 +30,17 @@ export function DocumentViewer({ source, close }: { source: Source; close: () =>
   }, [source.documentId])
   useEffect(() => { mark.current?.scrollIntoView({ block: 'center' }) }, [document])
   return <aside className="document-panel" aria-label="Просмотр документа" onKeyDown={event => {
-    if (event.key === 'Escape') close()
+    if (event.key === 'Escape') { if (focused) toggleFocus(); else close() }
   }}>
     <header className="document-header">
       <div><small>Источник {source.section && '· ' + source.section}</small>
         <h2 ref={heading} tabIndex={-1}>{source.documentName}</h2></div>
-      <button className="icon-button" onClick={close} aria-label="Закрыть документ">×</button>
+      <div className="document-actions">
+        <button className="icon-button focus-document" aria-pressed={focused} onClick={toggleFocus}
+          title={focused ? 'Вернуть в панель' : 'Развернуть документ'}
+          aria-label="Режим фокуса">{focused ? '↙' : '⤢'}</button>
+        <button className="icon-button" onClick={close} aria-label="Закрыть документ">×</button>
+      </div>
     </header>
     <div className="document-scroll">
       {error && <p className="alert" role="alert">{error}</p>}

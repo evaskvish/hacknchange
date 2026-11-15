@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Message, Source, Status } from '../types'
 
+const examples = [
+  ['Договор аренды', 'Какая арендная плата по договору с ООО «Северный Склад» и до какого числа её нужно вносить?'],
+  ['Трудовое право', 'Какой максимальный срок испытания можно установить главному бухгалтеру?'],
+  ['Редакция на дату', 'Договор на 12 млн рублей заключали в августе 2024 года. Нужно ли было одобрение генерального директора?'],
+]
+
 const labels: Record<Status, string> = {
   answered: 'Ответ по источникам', insufficient_data: 'Недостаточно данных',
   incorrect_premise: 'Уточнение предпосылки', clarification_needed: 'Нужно уточнение',
@@ -50,7 +56,7 @@ export function ChatMessage({ message, onOpen }: { message: Message; onOpen: (so
       <button className="copy" onClick={async () => {
         try { await navigator.clipboard.writeText(message.content); setCopyState('Скопировано') }
         catch { setCopyState('Не удалось скопировать') }
-      }}> {copyState || 'Копировать ответ'}</button>
+      }}>{copyState || 'Копировать ответ'}</button>
     </>}
   </article>
 }
@@ -59,10 +65,10 @@ export function LoadingIndicator() {
   return <div className="pending" role="status"><span aria-hidden="true" /> Ищем ответ в документах…</div>
 }
 
-export function ChatInput({ onSend, disabled }: { onSend: (text: string) => void; disabled: boolean }) {
+export function ChatInput({ onSend, onStop, pending, disabled }: { onSend: (text: string) => void; onStop: () => void; pending: boolean; disabled: boolean }) {
   const [draft, setDraft] = useState('')
   function send() {
-    if (disabled || !draft.trim()) return
+    if (disabled || pending || !draft.trim()) return
     onSend(draft)
     setDraft('')
   }
@@ -76,15 +82,21 @@ export function ChatInput({ onSend, disabled }: { onSend: (text: string) => void
             send()
           }
         }} />
-      <button className="primary send" disabled={disabled || !draft.trim()} aria-label="Отправить вопрос">↑</button>
+      <button className="primary send" type={pending ? 'button' : 'submit'}
+        disabled={!pending && (disabled || !draft.trim())}
+        onClick={pending ? onStop : undefined}
+        title={pending ? 'Остановить ответ' : 'Отправить вопрос'}
+        aria-label={pending ? 'Остановить ответ' : 'Отправить вопрос'}>
+        {pending ? <span className="stop-symbol" aria-hidden="true" /> : <span aria-hidden="true">↑</span>}
+      </button>
     </div>
     <small>Enter — отправить · Shift + Enter — новая строка</small>
   </form>
 }
 
-export function ChatWindow({ messages, pending, error, loading, onSend, onRetry, onOpen }: {
+export function ChatWindow({ messages, pending, error, loading, onSend, onRetry, onStop, onOpen }: {
   messages: Message[]; pending: boolean; error?: string; loading: boolean
-  onSend: (text: string) => void; onRetry: () => void; onOpen: (source: Source) => void
+  onSend: (text: string) => void; onRetry: () => void; onStop: () => void; onOpen: (source: Source) => void
 }) {
   const end = useRef<HTMLDivElement>(null)
   const unanswered = !pending && messages.at(-1)?.role === 'user'
@@ -95,6 +107,13 @@ export function ChatWindow({ messages, pending, error, loading, onSend, onRetry,
         <span className="welcome-mark" aria-hidden="true">§</span>
         <h1>Чем могу помочь?</h1>
         <p>Задайте вопрос по документам. Ассистент покажет источники, на которых основан ответ.</p>
+        <div className="example-grid" aria-label="Примеры вопросов">
+          {examples.map(([title, question]) => <button key={title} type="button"
+            disabled={loading || pending} onClick={() => onSend(question)}>
+            <strong>{title}<span aria-hidden="true">↗</span></strong>
+            <span>{question}</span>
+          </button>)}
+        </div>
       </div> : <div className="messages">
         {messages.map(message => <ChatMessage key={message.id} message={message} onOpen={onOpen} />)}
         {pending && <LoadingIndicator />}
@@ -104,6 +123,6 @@ export function ChatWindow({ messages, pending, error, loading, onSend, onRetry,
         <div ref={end} />
       </div>}
     </div>
-    <ChatInput onSend={onSend} disabled={pending || loading} />
+    <ChatInput onSend={onSend} onStop={onStop} pending={pending} disabled={loading} />
   </main>
 }
