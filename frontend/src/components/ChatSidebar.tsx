@@ -8,6 +8,8 @@ export function ChatSidebar({ chats, active, open, loading, onSelect, onClose, o
 }) {
   const [editing, setEditing] = useState<string>()
   const [title, setTitle] = useState('')
+  const [query, setQuery] = useState('')
+  const visibleChats = chats.filter(chat => chat.title.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')))
   return <>
     {open && <button className="scrim" onClick={onClose} aria-label="Закрыть историю" />}
     <aside className={'sidebar' + (open ? ' is-open' : '')} aria-label="История чатов">
@@ -15,7 +17,10 @@ export function ChatSidebar({ chats, active, open, loading, onSelect, onClose, o
       <h2>История</h2>
       {loading && <p className="muted">Загружаем чаты…</p>}
       {!loading && chats.length === 0 && <p className="muted">Здесь появятся ваши чаты.</p>}
-      <ul className="chat-list">{chats.map(chat => <li key={chat.id} className={active === chat.id ? 'selected' : ''}>
+      {chats.length > 0 && <input className="chat-search" type="search" aria-label="Поиск чатов"
+        placeholder="Поиск по названию" value={query} onChange={event => setQuery(event.target.value)} />}
+      {chats.length > 0 && visibleChats.length === 0 && <p className="muted" role="status">Чаты не найдены.</p>}
+      <ul className="chat-list">{visibleChats.map(chat => <li key={chat.id} className={active === chat.id ? 'selected' : ''}>
         {editing === chat.id ? <form onSubmit={event => {
           event.preventDefault()
           onRename(chat.id, title)

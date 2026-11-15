@@ -73,8 +73,10 @@ export function useChats() {
         ...current, [chat.id]: error instanceof Error ? error.message : 'Запрос завершился ошибкой.',
       }))
     } finally {
-      requests.current.delete(chat.id)
-      setPending(ids => ids.filter(id => id !== chat.id))
+      if (requests.current.get(chat.id) === controller) {
+        requests.current.delete(chat.id)
+        setPending(ids => ids.filter(id => id !== chat.id))
+      }
     }
   }
 
@@ -92,13 +94,23 @@ export function useChats() {
     void generate(chat, message)
   }
 
+  function stop() {
+    if (!active) return
+    const controller = requests.current.get(active)
+    if (!controller) return
+    requests.current.delete(active)
+    controller.abort()
+    setPending(ids => ids.filter(id => id !== active))
+    setErrors(current => ({ ...current, [active]: 'Запрос остановлен.' }))
+  }
+
   function retry() {
     const chat = data.current.find(item => item.id === active)
     const last = chat?.messages.at(-1)
     if (chat && last?.role === 'user') void generate(chat, last)
   }
 
-  return { chats, chat: chats.find(item => item.id === active), select: setActive, send, retry,
+  return { chats, chat: chats.find(item => item.id === active), select: setActive, send, retry, stop,
     rename, remove, loading, storageError, pending: !!active && pending.includes(active),
     error: active ? errors[active] : undefined }
 }
