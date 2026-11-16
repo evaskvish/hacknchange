@@ -39,7 +39,7 @@ FastAPI gateway :8000
 - `solution.py`, `parsing.py`, `embeddings.py`, `api_layer.py` — общий RAG-конвейер веб-демо и сабмита.
 - `legal_ai_fastapi_ready/knowledge-base/` — фиксированная база знаний с manifest и SHA-256.
 - `scripts/evaluate.py` — локальная проверка сабмита на демо-наборе.
-- `TASK.md` — исходная дорожная карта и ход работ команды, ранее хранившиеся в `README.md`.
+- [`TASK.md`](TASK.md) — исходная дорожная карта и ход работ команды, ранее хранившиеся в `README.md`.
 
 ## ML/RAG pipeline
 
