@@ -66,6 +66,7 @@ FastAPI gateway :8000
 - `legal_ai_fastapi_ready/knowledge-base/` — фиксированная база знаний с manifest и SHA-256.
 - `scripts/evaluate.py` — локальная проверка сабмита на демо-наборе.
 - [`TASK.md`](TASK.md) — исходная дорожная карта и ход работ команды, ранее хранившиеся в `README.md`.
+- [`docs/presentation.pdf`](docs/presentation.pdf) — финальная PDF-презентация проекта (12 слайдов).
 
 ## ML/RAG pipeline
 
